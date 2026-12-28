@@ -4,6 +4,12 @@ StackFlow is a **local-first, educational cloud-native delivery platform** integ
 
 > **Scope:** runnable local **MVP**, not yet production-ready or verified end-to-end on a real Kubernetes cluster. The technical specification calls for three repositories, but this repository currently also contains the demo application and portal as separate **temporary monorepo directories**, because only one StackFlow repository has been created.
 
+## Team
+
+Group project for the DevOps module (Pr. Abdelkhalak Bahri), by **Mohammed Oulhadj**, **Chaimae Menouar** and **Chaimae El Hajjioui**.
+
+The original group repository is [chaima-menouar/stackflow-gitops](https://github.com/chaima-menouar/stackflow-gitops). This copy keeps the full commit history and authorship; only the repository and image references were changed to `mohaasdt`. The CI evidence linked in `docs/VERIFICATION.md` comes from the original repository.
+
 ## Architecture
 
 ```text

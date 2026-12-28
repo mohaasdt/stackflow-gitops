@@ -1,4 +1,5 @@
 name: Demo App - Test Scan Build and Propose
+run-name: StackFlow release ${{ inputs.request_id || github.sha }}
 on:
   push:
     branches: [main]
@@ -76,9 +77,23 @@ jobs:
           set -euo pipefail
           IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/stackflow-demo-app"
           docker tag stackflow-demo:ci "$IMAGE:sha-$GITHUB_SHA"
-          docker push "$IMAGE:sha-$GITHUB_SHA" | tee /tmp/push.log
-          DIGEST=$(sed -nE 's/.*digest: (sha256:[a-f0-9]{64}).*/\1/p' /tmp/push.log | tail -1)
-          test -n "$DIGEST"
+          DIGEST=""
+          for attempt in 1 2 3; do
+            if docker push "$IMAGE:sha-$GITHUB_SHA" | tee /tmp/push.log; then
+              DIGEST=$(sed -nE 's/.*digest: (sha256:[a-f0-9]{64}).*/\1/p' /tmp/push.log | tail -1)
+              if [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]; then break; fi
+            fi
+            sleep "$((attempt * 5))"
+          done
+          if ! [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "::warning::Docker push failed; trying registry copy of the exact scanned local image."
+            if ! command -v skopeo; then sudo apt-get update && sudo apt-get install -y skopeo; fi
+            skopeo copy --retry-times 3 --dest-authfile "$HOME/.docker/config.json" --digestfile /tmp/published-digest \
+              docker-daemon:stackflow-demo:ci "docker://$IMAGE:sha-$GITHUB_SHA"
+            DIGEST=$(cat /tmp/published-digest)
+            test "$(skopeo inspect --authfile "$HOME/.docker/config.json" --format '{{.Digest}}' "docker://$IMAGE:sha-$GITHUB_SHA")" = "$DIGEST"
+          fi
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
           echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
           echo "Published $IMAGE@$DIGEST" >> "$GITHUB_STEP_SUMMARY"
   propose-staging:
@@ -116,3 +131,30 @@ jobs:
             echo "⚠️ Open the staging PR manually, or enable Actions PR creation in repository Settings > Actions > General." >> "$GITHUB_STEP_SUMMARY"
             echo "Branch: $branch | image: $IMAGE_DIGEST" >> "$GITHUB_STEP_SUMMARY"
           fi
+  trivy-scan:
+    name: Trivy Security Scan
+    needs: test
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Build Docker image
+        run: docker build --pull -t stackflow-demo:test services/demo-app
+
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          image-ref: stackflow-demo:test
+          format: table
+          severity: CRITICAL,HIGH
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
